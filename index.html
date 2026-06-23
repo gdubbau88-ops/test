@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NTI Note Sort</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-ENjdO4Dr2bkBIFxQpeoYz1G5QmkHPCOa2aZ6Y3wHCs1Dx4u1nUksdQRVvoxMfooAo" crossorigin="anonymous" />
+  <style>
+    body {
+      background: #f8f9fa;
+      min-height: 100vh;
+    }
+    .note-card {
+      transition: transform .15s ease, box-shadow .15s ease;
+    }
+    .note-card:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 0.75rem 1.5rem rgba(0,0,0,.08);
+    }
+    .badge-topic {
+      text-transform: capitalize;
+    }
+  </style>
+</head>
+<body>
+  <div id="app" class="container py-4">
+    <div class="row mb-4">
+      <div class="col-12 text-center">
+        <h1 class="display-6">NTI Note Sort</h1>
+        <p class="text-muted">Type your notes, then watch them auto-sort into relevant topics. Search and load CSV notes too.</p>
+      </div>
+    </div>
+
+    <div class="row gy-3 mb-4">
+      <div class="col-lg-6">
+        <div class="card shadow-sm">
+          <div class="card-body">
+            <h5 class="card-title">Add a note</h5>
+            <textarea v-model="newNote" class="form-control mb-3" rows="4" placeholder="Write a note here..."></textarea>
+            <div class="d-flex flex-column flex-md-row gap-2">
+              <button @click="addNote" class="btn btn-primary flex-grow-1">Save note</button>
+              <button @click="clearNotes" class="btn btn-outline-danger flex-grow-1" :disabled="notes.length === 0">Clear all</button>
+            </div>
+            <small class="text-muted d-block mt-3">Notes are saved locally in your browser and sorted automatically by topic.</small>
+          </div>
+        </div>
+      </div>
+
+      <div class="col-lg-6">
+        <div class="card shadow-sm">
+          <div class="card-body">
+            <h5 class="card-title">Search and import</h5>
+            <input v-model="searchQuery" class="form-control mb-3" type="search" placeholder="Search notes..." />
+            <div class="mb-3">
+              <label for="csvUpload" class="form-label">Load notes from CSV</label>
+              <input id="csvUpload" @change="importCsv" class="form-control" type="file" accept=".csv" />
+            </div>
+            <div class="alert alert-info py-2 mb-0">
+              Use a CSV with headers or plain rows. Each row is joined into a note.
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="row">
+      <div class="col-12 mb-3">
+        <div class="d-flex justify-content-between align-items-center">
+          <div>
+            <span class="badge bg-secondary">Total notes: {{ notes.length }}</span>
+            <span class="badge bg-info text-dark">Topics: {{ groupedNotes.length }}</span>
+          </div>
+          <div class="text-end text-muted" v-if="notes.length">Last saved {{ lastSavedLabel }}</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="row gy-4" v-if="groupedNotes.length">
+      <div class="col-12" v-for="group in groupedNotes" :key="group.topic">
+        <div class="card border-0 shadow-sm">
+          <div class="card-header bg-white d-flex flex-column flex-md-row justify-content-between align-items-start align-items-md-center gap-2">
+            <div>
+              <h5 class="mb-1">{{ group.topic }}</h5>
+              <small class="text-muted">{{ group.notes.length }} {{ group.notes.length === 1 ? 'note' : 'notes' }}</small>
+            </div>
+            <span class="badge bg-primary badge-topic">{{ group.topic }}</span>
+          </div>
+          <div class="card-body">
+            <div class="row g-3">
+              <div class="col-md-6" v-for="note in group.notes" :key="note.id">
+                <div class="card note-card h-100">
+                  <div class="card-body">
+                    <p class="card-text">{{ note.text }}</p>
+                  </div>
+                  <div class="card-footer bg-white text-muted small d-flex justify-content-between align-items-center">
+                    <span>{{ note.timestamp | formatDate }}</span>
+                    <button class="btn btn-sm btn-outline-danger" @click="removeNote(note.id)">Delete</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="row" v-else>
+      <div class="col-12">
+        <div class="card shadow-sm border-dashed p-4 text-center">
+          <div class="card-body">
+            <h5 class="card-title">No notes yet</h5>
+            <p class="card-text text-muted">Add a note or upload a CSV file to begin. Notes will appear grouped by topic.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/vue@3.4.3/dist/vue.global.prod.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"></script>
+  <script>
+    const STORAGE_KEY = 'note-sort-notes';
+    const SPANISH_DICTIONARY_URL = 'https://cdn.jsdelivr.net/gh/words/an-array-of-spanish-words@master/index.json';
+    const SPANISH_WORDS = new Set([
+      'hola','adiós','adios','gracias','por','favor','vocabulario','palabra','idioma','ser','estar','tener','hacer','ir','venir','decir','hablar','escuchar','ver','mirar','escribir','leer','aprender','enseñar','ensenar','comer','beber','vivir','casa','libro','escuela','estudiante','maestro','maestra','clase','curso','profesor','profesora','universidad','ciudad','país','pais','mundo','amigo','amiga','familia','padre','madre','hermano','hermana','hijo','hija','abuelo','abuela','tío','tia','tía','primo','prima','sobrino','sobrina','amor','felicidad','tristeza','alegría','alegria','jueves','viernes','sábado','sabado','domingo','lunes','martes','miércoles','miercoles','enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre','hoy','ayer','mañana','manana','temprano','tarde','noche','día','dia','semana','mes','año','ano','hora','minuto','segundo','tiempo','oportunidad','trabajo','empleo','dinero','precio','caro','barato','comprar','vender','mercado','tienda','restaurante','hotel','viajar','vuelo','tren','coche','bicicleta','caminar','correr','nadar','escalar','deporte','fútbol','futbol','baloncesto','tenis','natación','natacion','salud','enfermedad','hospital','doctor','doctora','medicina','remedio','cuerpo','cabeza','mano','pierna','pie','ojos','oreja','boca','nariz','diente','pelo','corazón','corazon','mente','pensar','recordar','olvidar','soñar','sonar','descansar','dormir','sueño','sueno','comida','desayuno','almuerzo','cena','fruta','verdura','carne','pescado','pan','arroz','leche','agua','café','cafe','té','te','vino','cerveza','azúcar','azucar','sal','pimienta','aceite','mantequilla','queso','huevo','verdad','mentira','pregunta','respuesta','problema','solución','solucion','idea','proyecto','plan','objetivo','meta','éxito','exito','fracaso','crecer','cambiar','mejorar','conocer','entender','comprender','buscar','encontrar','usar','abrir','cerrar','encender','apagar','empezar','terminar','continuar','esperar','llegar','salir','quedar','perder','ganar','gustar','encantar','odiar','amar','querer','necesitar','preferir','preferencia','mujer','hombre','niño','nino','niña','nina','joven','viejo','nuevo','vieja','grande','pequeño','pequeno','largo','corto','alto','bajo','fuerte','débil','debil','rápido','rapido','lento','caliente','frío','frio','duro','blando','simple','complejo','fácil','facil','difícil','dificil','rico','pobre','limpio','sucio','lindo','feo','borracho','sobrio','feliz','triste','emocion','emoción','enojado','contento','cansado','interesante','aburrido','importante','necesario','posible','imposible','seguro','inseguro','correcto','incorrecto','ciencia','fisica','física','quimica','química','biologia','biología','arte','musica','música','computadora','programa','codigo','código','naturaleza','historia','geografia','geografía','filosofia','filosofía','literatura','poesia','poesía','tecnologia','tecnología','matematicas','matemáticas'
+    ]);
+
+    const app = Vue.createApp({
+      data() {
+        return {
+          newNote: '',
+          searchQuery: '',
+          notes: [],
+          lastSaved: null,
+        };
+      },
+      computed: {
+        filteredNotes() {
+          const query = this.searchQuery.trim().toLowerCase();
+          if (!query) {
+            return this.notes;
+          }
+          return this.notes.filter(note => note.text.toLowerCase().includes(query) || note.topic.toLowerCase().includes(query));
+        },
+        groupedNotes() {
+          const groups = {};
+          this.filteredNotes.forEach(note => {
+            const topic = note.topic || 'Unsorted';
+            if (!groups[topic]) groups[topic] = [];
+            groups[topic].push(note);
+          });
+          return Object.keys(groups)
+            .sort((a, b) => a.localeCompare(b))
+            .map(topic => ({ topic, notes: groups[topic].sort((a, b) => b.createdAt - a.createdAt) }));
+        },
+        lastSavedLabel() {
+          if (!this.lastSaved) return '';
+          const date = new Date(this.lastSaved);
+          return date.toLocaleString();
+        }
+      },
+      methods: {
+        addNote() {
+          const text = this.newNote.trim();
+          if (!text) return;
+          const note = {
+            id: Date.now() + Math.random().toString(16).slice(2),
+            text,
+            topic: this.classifyTopic(text),
+            createdAt: Date.now(),
+            timestamp: new Date().toLocaleString(),
+          };
+          this.notes.unshift(note);
+          this.newNote = '';
+          this.saveNotes();
+        },
+        removeNote(id) {
+          this.notes = this.notes.filter(note => note.id !== id);
+          this.saveNotes();
+        },
+        clearNotes() {
+          if (!confirm('Remove all saved notes?')) return;
+          this.notes = [];
+          this.saveNotes();
+        },
+        classifyTopic(text) {
+          const lower = text.toLowerCase();
+          const equationPattern = /(?:\$.*?\$|\b(?:sqrt|integral|sum|lim|sin|cos|tan|log|ln)\b|[a-z]?[0-9]*\s*[=+\-*/^]\s*[a-z0-9]|\d+\s*[=+\-*/^]\s*\d+)/i;
+          if (equationPattern.test(text)) {
+            return 'math';
+          }
+          const words = lower.match(/[a-záéíóúüñ]+/gi) || [];
+          if (words.some(word => SPANISH_WORDS.has(word))) {
+            return 'spanish';
+          }
+          if (SPANISH_WORDS.size === 0 && SPANISH_FALLBACK.test(text)) {
+            return 'spanish';
+          }
+          const topicRules = [
+            { topic: 'science', keywords: ['science', 'physics', 'chemistry', 'biology', 'research', 'experiment', 'lab', 'theory'] },
+            { topic: 'work', keywords: ['project', 'deadline', 'meeting', 'task', 'client', 'schedule'] },
+            { topic: 'personal', keywords: ['family', 'friend', 'home', 'habit', 'plan', 'appointment'] },
+            { topic: 'learning', keywords: ['learn', 'study', 'course', 'idea', 'research', 'read'] },
+            { topic: 'history', keywords: ['history', 'historical', 'ancient', 'war', 'empire', 'civilization', 'revolution'] },
+            { topic: 'health', keywords: ['exercise', 'diet', 'sleep', 'doctor', 'wellness', 'fitness'] },
+            { topic: 'finance', keywords: ['budget', 'invoice', 'money', 'pay', 'bill', 'expense'] },
+            { topic: 'shopping', keywords: ['buy', 'purchase', 'order', 'store', 'gift', 'list'] },
+            { topic: 'travel', keywords: ['trip', 'flight', 'hotel', 'destination', 'map', 'route'] },
+            { topic: 'ideas', keywords: ['brainstorm', 'concept', 'creative', 'future', 'project', 'plan'] },
+          ];
+          for (const rule of topicRules) {
+            if (rule.keywords.some(keyword => lower.includes(keyword))) {
+              return rule.topic;
+            }
+          }
+          if (lower.match(/\b(to do|todo|task|note)\b/)) return 'to-do';
+          return 'Unsorted';
+        },
+        saveNotes() {
+          const payload = {
+            notes: this.notes,
+            lastSaved: Date.now(),
+          };
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+          this.lastSaved = payload.lastSaved;
+        },
+        loadNotes() {
+          try {
+            const saved = localStorage.getItem(STORAGE_KEY);
+            if (!saved) return;
+            const parsed = JSON.parse(saved);
+            if (parsed && Array.isArray(parsed.notes)) {
+              this.notes = parsed.notes.map(note => ({
+                ...note,
+                createdAt: note.createdAt || Date.now(),
+                timestamp: note.timestamp || new Date(note.createdAt).toLocaleString(),
+              }));
+              this.lastSaved = parsed.lastSaved || Date.now();
+            }
+          } catch (error) {
+            console.warn('Could not load saved notes:', error);
+          }
+        },
+        importCsv(event) {
+          const file = event.target.files && event.target.files[0];
+          if (!file) return;
+          Papa.parse(file, {
+            header: true,
+            skipEmptyLines: true,
+            complete: results => {
+              const rows = results.data;
+              if (!rows.length) {
+                alert('No rows found in CSV.');
+                return;
+              }
+              const newNotes = rows.map(row => {
+                const text = Object.values(row).filter(Boolean).join(' | ');
+                return {
+                  id: Date.now() + Math.random().toString(16).slice(2),
+                  text,
+                  topic: this.classifyTopic(text),
+                  createdAt: Date.now(),
+                  timestamp: new Date().toLocaleString(),
+                };
+              });
+              this.notes = [...newNotes.reverse(), ...this.notes];
+              this.saveNotes();
+              event.target.value = '';
+            },
+            error: error => {
+              alert('CSV import failed: ' + error.message);
+            }
+          });
+        },
+        loadSpanishDictionary() {
+          fetch(SPANISH_DICTIONARY_URL)
+            .then(response => response.json())
+            .then(words => {
+              if (Array.isArray(words)) {
+                words.forEach(word => {
+                  if (typeof word === 'string') {
+                    SPANISH_WORDS.add(word.toLowerCase());
+                  }
+                });
+              }
+            })
+            .catch(() => {
+              // Fallback remains available when the dictionary can't be fetched.
+            });
+        }
+      },
+      filters: {
+        formatDate(value) {
+          if (!value) return '';
+          return new Date(value).toLocaleString();
+        }
+      },
+      mounted() {
+        this.loadNotes();
+        this.loadSpanishDictionary();
+      }
+    });
+
+    app.config.globalProperties.$filters = {
+      formatDate(value) {
+        if (!value) return '';
+        return new Date(value).toLocaleString();
+      }
+    };
+
+    app.mount('#app');
+  </script>
+</body>
+</html>
